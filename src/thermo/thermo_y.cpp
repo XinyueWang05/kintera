@@ -552,6 +552,27 @@ void ThermoYImpl::_intEng_to_temp(torch::Tensor ivol, torch::Tensor intEng,
 
   // kg/m^3 -> mol/m^3, in the compute dtype
   auto t = tables_for(options, ivol);
+  if (t->nasa9_vu) {  // use-nasa9-cp: one per-cell Newton on the table, no read
+    auto conc = ivol * t->inv_mu;
+    auto temp = torch::empty_like(intEng);
+    auto status =
+        torch::empty(intEng.sizes(), intEng.options().dtype(torch::kInt));
+    auto iter = at::TensorIteratorConfig()
+                    .resize_outputs(false)
+                    .check_all_same_dtype(false)
+                    .declare_static_shape(conc.sizes(),
+                                          /*squash_dims=*/{conc.dim() - 1})
+                    .add_owned_output(temp.unsqueeze(-1))
+                    .add_owned_output(status.unsqueeze(-1))
+                    .add_input(conc)
+                    .add_owned_input(intEng.unsqueeze(-1))
+                    .build();
+    at::native::call_nasa9_intEng_to_temp(conc.device().type(), iter, *t,
+                                          options->max_iter());
+    failures()[1].add_((status < 0).any());
+    out.copy_(temp);
+    return;
+  }
   auto u0_sum = (ivol * t->u0).sum(-1);
   auto cv0_sum = (ivol * t->cv0).sum(-1);
   auto conc = ivol * t->inv_mu;

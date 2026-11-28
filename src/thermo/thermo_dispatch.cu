@@ -111,6 +111,25 @@ void call_equilibrate_uv_cuda(at::TensorIterator &iter, int ngas,
   });
 }
 
+void call_nasa9_intEng_to_temp_cuda(at::TensorIterator &iter,
+                                    ThermoTables const& t, int max_iter) {
+  at::cuda::CUDAGuard device_guard(iter.device());
+  auto n9 = t.nasa9_row.data_ptr<double>();
+  int nsp = t.nasa9_lin.size(1);
+  AT_DISPATCH_FLOATING_TYPES(iter.dtype(), "nasa9_intEng_to_temp_cuda", [&] {
+    auto lin = t.nasa9_lin.data_ptr<scalar_t>();
+    native::gpu_kernel<4>(
+        iter, [=] GPU_LAMBDA (char* const data[4], unsigned int strides[4]) {
+          auto temp = reinterpret_cast<scalar_t*>(data[0] + strides[0]);
+          auto status = reinterpret_cast<int*>(data[1] + strides[1]);
+          auto conc = reinterpret_cast<scalar_t*>(data[2] + strides[2]);
+          auto intEng = reinterpret_cast<scalar_t*>(data[3] + strides[3]);
+          *status = nasa9_intEng_to_temp(temp, conc, *intEng, nsp, lin, n9,
+                                         max_iter);
+        });
+  });
+}
+
 void call_logsvp_inline_cuda(at::TensorIterator &iter,
                              at::Tensor const& svp_kind,
                              at::Tensor const& svp_params, bool deriv) {
@@ -150,5 +169,8 @@ REGISTER_CUDA_DISPATCH(call_equilibrate_uv,
 
 REGISTER_CUDA_DISPATCH(call_logsvp_inline,
                        &kintera::call_logsvp_inline_cuda);
+
+REGISTER_CUDA_DISPATCH(call_nasa9_intEng_to_temp,
+                       &kintera::call_nasa9_intEng_to_temp_cuda);
 
 }  // namespace at::native

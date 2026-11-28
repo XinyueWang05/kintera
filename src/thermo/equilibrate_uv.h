@@ -16,6 +16,7 @@
 
 #include <kintera/utils/user_funcs.hpp>
 
+#include "nasa9_table.h"
 #include "svp_eval.h"
 
 namespace kintera {
@@ -50,18 +51,16 @@ DISPATCH_MACRO bool is_depleted_cloud(T amount, T reference) {
          amount <= 8. * std::numeric_limits<T>::epsilon() * reference;
 }
 
-// NASA-9 row {low a0..a8, high a0..a8, Tmid}; none if Tmid is 0. Adds
-// R (h/R - T) to u and R (cp/R - 1) to cv; intEng_offset holds the constant.
+// use-nasa9-cp: the buffer of nasa9_table.h (rows, then the 1 K Hermite
+// table). Adds R (h/R - T) to u and R (cp/R - 1) to cv of species i;
+// intEng_offset holds the constant.
 template <typename T>
-DISPATCH_MACRO void add_nasa9(double const* row, T t, T* u, T* cv) {
-  if (row == nullptr || row[18] <= 0.) return;
-  double const* a = t < row[18] ? row : row + 9;
-  *u += constants::Rgas *
-        (-a[0] / t + a[1] * log(t) + a[7] - t +
-         t * (a[2] +
-              t * (a[3] / 2 + t * (a[4] / 3 + t * (a[5] / 4 + t * a[6] / 5)))));
-  *cv += constants::Rgas * (a[0] / (t * t) + a[1] / t + a[2] - 1 +
-                            t * (a[3] + t * (a[4] + t * (a[5] + t * a[6]))));
+DISPATCH_MACRO void add_nasa9(double const* nasa9, int nspecies, int i, T t,
+                              T* u, T* cv) {
+  double g, dg;
+  if (nasa9 == nullptr || !nasa9_eval(nasa9, nspecies, i, t, &g, &dg)) return;
+  *u += constants::Rgas * g;
+  *cv += constants::Rgas * dg;
 }
 
 template <typename T>
@@ -113,7 +112,7 @@ DISPATCH_MACRO bool partition_uv_state(
       molar_cv += cv_R_extra[species_index](temperature, conc[species_index]) *
                   constants::Rgas;
     }
-    add_nasa9(nasa9 ? nasa9 + 19 * species_index : nullptr, temperature,
+    add_nasa9(nasa9, nspecies, species_index, temperature,
               &molar_energy[species_index], &molar_cv);
     *energy += molar_energy[species_index] * conc[species_index];
     *derivative += molar_cv * conc[species_index];
@@ -386,8 +385,7 @@ DISPATCH_MACRO int equilibrate_uv(
     if (cv_R_extra[i]) {
       intEng_ddT[i] += cv_R_extra[i](*temp, conc[i]) * constants::Rgas;
     }
-    add_nasa9(nasa9 ? nasa9 + 19 * i : nullptr, *temp, &intEng[i],
-              &intEng_ddT[i]);
+    add_nasa9(nasa9, nspecies, i, *temp, &intEng[i], &intEng_ddT[i]);
   }
 
   int iter = 0;
@@ -599,8 +597,7 @@ DISPATCH_MACRO int equilibrate_uv(
         if (cv_R_extra[i]) {
           intEng_ddT[i] += cv_R_extra[i](*temp, conc[i]) * constants::Rgas;
         }
-        add_nasa9(nasa9 ? nasa9 + 19 * i : nullptr, *temp, &intEng[i],
-                  &intEng_ddT[i]);
+        add_nasa9(nasa9, nspecies, i, *temp, &intEng[i], &intEng_ddT[i]);
         zh += intEng[i] * conc[i];
         zc += intEng_ddT[i] * conc[i];
       }

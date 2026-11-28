@@ -44,11 +44,15 @@ struct ThermoTables {
   bool svp_inline = false;  // some svp column is 'ideal' or 'antoine'
   at::Tensor cref_R, uref_R, sref_R, cv0, u0, inv_mu, h2_mask, nasa9_low,
       nasa9_high, nasa9_Tmid, svp_kind, svp_params;  // int32 kind, FP64 params
-  // use-nasa9-cp, for equilibrate_uv (add_nasa9): FP64 rows (nsp, 19) {low
-  // a0..a8, high a0..a8, Tmid}, Tmid 0 where the species keeps constant cv
-  // (no data, or H2 under use_h2_cp); nasa9_uv marks the others and
-  // nasa9_offset is their intEng_offset [J/mol]. Undefined without the flag.
-  at::Tensor nasa9_row, nasa9_uv, nasa9_offset;
+  // use-nasa9-cp, for equilibrate_uv (add_nasa9) and VU->T: the flat FP64
+  // buffer of nasa9_table.h, nsp rows {low a0..a8, high a0..a8, Tmid} (Tmid 0
+  // where the species keeps constant cv: no data, or H2 under use_h2_cp) then
+  // the 1 K Hermite table of h/R - T; nasa9_uv marks the NASA-9 species and
+  // nasa9_offset is their intEng_offset [J/mol]; nasa9_lin (4, nsp) is the
+  // linear part of u/R {A, B, uref_R, cref_R} of VU->T (A = offset / R, B = 0
+  // on NASA-9 species). Undefined without the flag.
+  at::Tensor nasa9_row, nasa9_uv, nasa9_offset, nasa9_lin;
+  bool nasa9_vu = false;  // VU->T runs the fused kernel: no intEng_R_extra
   FuncTable logsvp, logsvp_ddT, intEng_extra, intEng_extra_ddT, cp_R_extra, czh,
       czh_ddC, entropy_extra, h2_entropy;  // intEng_extra has H2's
 };

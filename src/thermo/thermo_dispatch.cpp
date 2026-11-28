@@ -105,6 +105,28 @@ void call_equilibrate_uv_cpu(at::TensorIterator& iter, int ngas,
   });
 }
 
+void call_nasa9_intEng_to_temp_cpu(at::TensorIterator& iter,
+                                   ThermoTables const& t, int max_iter) {
+  int grain_size = iter.numel() / at::get_num_threads();
+  auto n9 = t.nasa9_row.data_ptr<double>();
+  int nsp = t.nasa9_lin.size(1);
+  AT_DISPATCH_FLOATING_TYPES(iter.dtype(), "nasa9_intEng_to_temp_cpu", [&] {
+    auto lin = t.nasa9_lin.data_ptr<scalar_t>();
+    iter.for_each(
+        [&](char** data, const int64_t* strides, int64_t n) {
+          for (int i = 0; i < n; i++) {
+            auto temp = reinterpret_cast<scalar_t*>(data[0] + i * strides[0]);
+            auto status = reinterpret_cast<int*>(data[1] + i * strides[1]);
+            auto conc = reinterpret_cast<scalar_t*>(data[2] + i * strides[2]);
+            auto intEng = reinterpret_cast<scalar_t*>(data[3] + i * strides[3]);
+            *status = nasa9_intEng_to_temp(temp, conc, *intEng, nsp, lin, n9,
+                                           max_iter);
+          }
+        },
+        grain_size);
+  });
+}
+
 void call_logsvp_inline_cpu(at::TensorIterator& iter,
                             at::Tensor const& svp_kind,
                             at::Tensor const& svp_params, bool deriv) {
@@ -183,11 +205,14 @@ namespace at::native {
 DEFINE_DISPATCH(call_equilibrate_tp);
 DEFINE_DISPATCH(call_equilibrate_uv);
 DEFINE_DISPATCH(call_logsvp_inline);
+DEFINE_DISPATCH(call_nasa9_intEng_to_temp);
 
 REGISTER_ALL_CPU_DISPATCH(call_equilibrate_tp,
                           &kintera::call_equilibrate_tp_cpu);
 REGISTER_ALL_CPU_DISPATCH(call_equilibrate_uv,
                           &kintera::call_equilibrate_uv_cpu);
 REGISTER_ALL_CPU_DISPATCH(call_logsvp_inline, &kintera::call_logsvp_inline_cpu);
+REGISTER_ALL_CPU_DISPATCH(call_nasa9_intEng_to_temp,
+                          &kintera::call_nasa9_intEng_to_temp_cpu);
 
 }  // namespace at::native

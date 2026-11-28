@@ -18,6 +18,7 @@
 
 #include "eval_uhs.hpp"
 #include "h2_rotation.h"
+#include "nasa9_table.h"
 #include "nucleation.hpp"
 
 // arg
@@ -141,10 +142,41 @@ inline std::shared_ptr<ThermoTables> species_tables(SpeciesThermo const& op,
       off[i] = (op->uref_R()[i] + c * op->cref_R()[i] - h0 + c) *
                constants::Rgas;
     }
-    t->nasa9_row =
-        torch::tensor(row, o.dtype(torch::kFloat64)).view({nsp, 19});
-    t->nasa9_uv = t->nasa9_row.select(1, 18) > 0.;
+    // the 1 K Hermite cells of g = h/R - T after the rows (nasa9_table.h)
+    row.resize(nsp * kN9Row + 4L * nsp * kN9Cells, 0.);
+    std::vector<double> A(nsp), B(nsp);
+    for (int i = 0; i < nsp; ++i) {
+      bool on = row[kN9Row * i + 18] > 0.;
+      A[i] = on ? off[i] / constants::Rgas : op->uref_R()[i];
+      B[i] = on ? 0. : op->cref_R()[i];
+      if (!on) continue;
+      double r[kN9Row];
+      std::copy(row.begin() + kN9Row * i, row.begin() + kN9Row * (i + 1), r);
+      for (int k = 0; k < kN9Cells; ++k) {
+        double ta = kN9TabLo + k, tb = ta + 1., m = ta + 0.5, ga, gb, da, db;
+        r[18] = row[kN9Row * i + 18];
+        double const* a = m < r[18] ? r : r + 9;  // the midpoint's range
+        double one[kN9Row];
+        std::copy(a, a + 9, one);
+        one[18] = 1.e300;  // t < Tmid: use `one` as the low range
+        nasa9_poly(one, ta, &ga, &da);
+        nasa9_poly(one, tb, &gb, &db);
+        double* c = row.data() + kN9Row * nsp + 4L * (i * (long)kN9Cells + k);
+        c[0] = ga, c[1] = gb, c[2] = da, c[3] = db;
+      }
+    }
+    t->nasa9_row = torch::tensor(row, o.dtype(torch::kFloat64));
+    auto rows = t->nasa9_row.narrow(0, 0, nsp * kN9Row).view({nsp, kN9Row});
+    t->nasa9_uv = rows.select(1, 18) > 0.;
     t->nasa9_offset = torch::tensor(off, o);
+    std::vector<double> lin(A);
+    lin.insert(lin.end(), B.begin(), B.end());
+    lin.insert(lin.end(), op->uref_R().begin(), op->uref_R().begin() + nsp);
+    lin.insert(lin.end(), op->cref_R().begin(), op->cref_R().begin() + nsp);
+    t->nasa9_lin = torch::tensor(lin, o).view({4, nsp});
+    bool extra = false;
+    for (auto const& s : u) extra |= !s.empty();
+    t->nasa9_vu = !extra;
   }
   t->intEng_extra = ft(u, 2), t->intEng_extra_ddT = ft(u, 2, "_ddT");
   t->h2_entropy = ft(s, 2), t->cp_R_extra = ft(op->cp_R_extra(), 2);
