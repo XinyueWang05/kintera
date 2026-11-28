@@ -307,6 +307,13 @@ torch::Tensor ThermoYImpl::forward(torch::Tensor rho, torch::Tensor intEng,
   auto intEng_offset = u0 / inv_mu;  // J/kg -> J/mol
   auto cv_const = cv0 / inv_mu;      // J/(kg K) -> J/(mol K)
 
+  // use-nasa9-cp: the solver's u and cv follow eval_intEng_R (add_nasa9 reads
+  // the table's rows; offsets and mask were built with it, no host read here)
+  if (t->nasa9_row.defined()) {
+    intEng_offset = torch::where(t->nasa9_uv, t->nasa9_offset, intEng_offset);
+    cv_const = torch::where(t->nasa9_uv, 0., cv_const);
+  }
+
   // use_h2_cp: hand the solver the H2 energy of eval_intEng_R (the table's
   // intEng_extra holds it in the H2 column)
   auto names = options->species();

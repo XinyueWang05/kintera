@@ -76,6 +76,8 @@ void call_equilibrate_uv_cpu(at::TensorIterator& iter, int ngas,
     auto cv_const_ptr = cv_const.data_ptr<scalar_t>();
     auto svp_kind_ptr = t.svp_kind.data_ptr<int>();
     auto svp_params_ptr = t.svp_params.data_ptr<double>();
+    auto nasa9_ptr =
+        t.nasa9_row.defined() ? t.nasa9_row.data_ptr<double>() : nullptr;
 
     iter.for_each(
         [&](char** data, const int64_t* strides, int64_t n) {
@@ -95,7 +97,8 @@ void call_equilibrate_uv_cpu(at::TensorIterator& iter, int ngas,
                            cv_const_ptr, logsvp_ptrs, logsvp_ddT_ptrs,
                            svp_kind_ptr, svp_params_ptr, intEng_extra_ptrs,
                            intEng_extra_ddT_ptrs, logsvp_eps, &max_iter_i,
-                           reaction_set, nactive, uv_solver);
+                           reaction_set, nactive, uv_solver, nullptr,
+                           nasa9_ptr);
           }
         },
         grain_size);

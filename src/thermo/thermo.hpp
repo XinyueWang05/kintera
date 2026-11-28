@@ -17,6 +17,7 @@
 #include <kintera/species.hpp>
 
 #include "eval_uhs.hpp"
+#include "h2_rotation.h"
 #include "nucleation.hpp"
 
 // arg
@@ -115,6 +116,35 @@ inline std::shared_ptr<ThermoTables> species_tables(SpeciesThermo const& op,
     t->h2_mask[h2] = true;
     s[h2] = "h2_rot_" + op->h2_cp_mode() + "_s";
     if (h2 < (int)u.size()) u[h2] = "h2_rot_" + op->h2_cp_mode();
+  }
+  if (op->use_nasa9_cp() && op->has_nasa9()) {  // the UV solver's NASA-9 rows
+    int skip = h2 < (int)u.size() ? h2 : nsp;  // h2_rot wins (eval_uhs)
+    std::vector<double> row(nsp * 19, 0.), off(nsp, 0.);
+    for (int i = 0; i < nsp; ++i) {
+      if (i == skip || i >= (int)op->nasa9_low().size() ||
+          i >= (int)op->nasa9_high().size() ||
+          i >= (int)op->nasa9_Tmid().size())
+        continue;
+      auto const &lo = op->nasa9_low()[i], &hi = op->nasa9_high()[i];
+      bool data = false;
+      for (int k = 0; k < 9; ++k) data |= lo[k] != 0. || hi[k] != 0.;
+      if (!data) continue;
+      std::copy(lo.begin(), lo.end(), row.begin() + 19 * i);
+      std::copy(hi.begin(), hi.end(), row.begin() + 19 * i + 9);
+      row[19 * i + 18] = op->nasa9_Tmid()[i];
+      // u(T0) - R (h(T0)/R - T0): the constant add_nasa9 leaves out
+      double c = kNasa9Tref;
+      auto const& a = c < op->nasa9_Tmid()[i] ? lo : hi;
+      double p = a[5] / 4 + c * a[6] / 5;  // h0 = h(T0)/R
+      double h0 = -a[0] / c + a[1] * std::log(c) + a[7] +
+                  c * (a[2] + c * (a[3] / 2 + c * (a[4] / 3 + c * p)));
+      off[i] = (op->uref_R()[i] + c * op->cref_R()[i] - h0 + c) *
+               constants::Rgas;
+    }
+    t->nasa9_row =
+        torch::tensor(row, o.dtype(torch::kFloat64)).view({nsp, 19});
+    t->nasa9_uv = t->nasa9_row.select(1, 18) > 0.;
+    t->nasa9_offset = torch::tensor(off, o);
   }
   t->intEng_extra = ft(u, 2), t->intEng_extra_ddT = ft(u, 2, "_ddT");
   t->h2_entropy = ft(s, 2), t->cp_R_extra = ft(op->cp_R_extra(), 2);
