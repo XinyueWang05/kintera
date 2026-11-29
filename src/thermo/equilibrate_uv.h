@@ -552,58 +552,77 @@ DISPATCH_MACRO int equilibrate_uv(
       }
       rhs[k] *= lam;
     }
-    while (true) {
-      bool good = true;
-      for (int i = 0; i < nspecies; i++) {
-        for (int k = 0; k < (*nactive); k++) {
-          conc[i] -= stoich_active[i * (*nactive) + k] * rhs[k] * lambda;
+    // A step that dissociates more than h0 can pay for leaves no positive T
+    // (a cold start far from equilibrium). Then restore the state and halve
+    // the extent until the caloric solve succeeds; a step that already
+    // succeeds is taken unchanged.
+    T temp_start = *temp;
+    bool composition_failed = false;
+    for (int halving = 0;; ++halving) {
+      while (true) {
+        bool good = true;
+        for (int i = 0; i < nspecies; i++) {
+          for (int k = 0; k < (*nactive); k++) {
+            conc[i] -= stoich_active[i * (*nactive) + k] * rhs[k] * lambda;
+          }
+          if ((i < ngas) && (conc0[i] > 0.) &&
+              ((conc[i] / conc0[i] > 100.) || (conc[i] / conc0[i] < 0.01)))
+            good = false;
         }
-        if ((i < ngas) && (conc0[i] > 0.) &&
-            ((conc[i] / conc0[i] > 100.) || (conc[i] / conc0[i] < 0.01)))
-          good = false;
+        if (good) break;
+        lambda *= 0.99;
+        memcpy(conc, conc0, nspecies * sizeof(T));
+        if (lambda < std::numeric_limits<T>::min()) {
+          err_code = 4;
+          break;
+        }
       }
-      if (good) break;
-      lambda *= 0.99;
+
+      if (err_code) {
+        composition_failed = true;
+        break;
+      }
+
+      // Float32 summation can oscillate above a fixed absolute tolerance.
+      // Respect its precision and bound the caloric inversion independently.
+      T temp0 = 0.;
+      int temperature_iter = 0;
+      while (fabs(*temp - temp0) >
+             fmax(T(1.e-4),
+                  T(8.) * std::numeric_limits<T>::epsilon() * fabs(*temp))) {
+        if (++temperature_iter > 100) {
+          err_code = 4;
+          break;
+        }
+        T zh = 0.;
+        T zc = 0.;
+
+        // re-evaluate internal energy and its derivative
+        for (int i = 0; i < nspecies; i++) {
+          intEng[i] = intEng_offset[i] + cv_const[i] * (*temp);
+          if (intEng_R_extra[i]) {
+            intEng[i] += intEng_R_extra[i](*temp, conc[i]) * constants::Rgas;
+          }
+          intEng_ddT[i] = cv_const[i];
+          if (cv_R_extra[i]) {
+            intEng_ddT[i] += cv_R_extra[i](*temp, conc[i]) * constants::Rgas;
+          }
+          add_nasa9(nasa9, nspecies, i, *temp, &intEng[i], &intEng_ddT[i]);
+          zh += intEng[i] * conc[i];
+          zc += intEng_ddT[i] * conc[i];
+        }
+
+        temp0 = *temp;
+        (*temp) += (h0 - zh) / zc;
+      }
+
+      if (err_code == 0 && *temp > 0. && std::isfinite(*temp)) break;
+      if (composition_failed || halving == 60) break;
       memcpy(conc, conc0, nspecies * sizeof(T));
-      if (lambda < std::numeric_limits<T>::min()) {
-        err_code = 4;
-        break;
-      }
-    }
-
-    if (err_code) break;
-
-    // Float32 summation can oscillate above a fixed absolute tolerance.
-    // Respect its precision and bound the caloric inversion independently.
-    T temp0 = 0.;
-    int temperature_iter = 0;
-    while (fabs(*temp - temp0) >
-           fmax(T(1.e-4),
-                T(8.) * std::numeric_limits<T>::epsilon() * fabs(*temp))) {
-      if (++temperature_iter > 100) {
-        err_code = 4;
-        break;
-      }
-      T zh = 0.;
-      T zc = 0.;
-
-      // re-evaluate internal energy and its derivative
-      for (int i = 0; i < nspecies; i++) {
-        intEng[i] = intEng_offset[i] + cv_const[i] * (*temp);
-        if (intEng_R_extra[i]) {
-          intEng[i] += intEng_R_extra[i](*temp, conc[i]) * constants::Rgas;
-        }
-        intEng_ddT[i] = cv_const[i];
-        if (cv_R_extra[i]) {
-          intEng_ddT[i] += cv_R_extra[i](*temp, conc[i]) * constants::Rgas;
-        }
-        add_nasa9(nasa9, nspecies, i, *temp, &intEng[i], &intEng_ddT[i]);
-        zh += intEng[i] * conc[i];
-        zc += intEng_ddT[i] * conc[i];
-      }
-
-      temp0 = *temp;
-      (*temp) += (h0 - zh) / zc;
+      *temp = temp_start;
+      err_code = 0;
+      lambda = 1.;
+      for (int q = 0; q < (*nactive); ++q) rhs[q] *= 0.5;
     }
 
     if (err_code || !(*temp > 0.) || !std::isfinite(*temp)) {

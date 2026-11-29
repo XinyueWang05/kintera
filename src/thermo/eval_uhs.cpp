@@ -64,13 +64,17 @@ inline Nasa9Thermo eval_nasa9(torch::Tensor temp, SpeciesThermo const& op,
   auto Tmid = t->nasa9_Tmid.narrow(0, 0, nsp);                    // (nsp,)
   auto mask = (alow.abs().sum(-1) + ahigh.abs().sum(-1)) > 0;     // (nsp,)
   auto Tb = temp.unsqueeze(-1);                                   // (...,1)
-  auto a = torch::where((Tb < Tmid).unsqueeze(-1), alow, ahigh);  // (...,nsp,9)
+  // outside the fit range cp stays at its end value (nasa9_table.h): h is
+  // linear and s goes as cp ln T there; inside, Tc == Tb and nothing changes
+  auto Tc = Tb.clamp(kN9TabLo, kN9TabHi);
+  auto a = torch::where((Tc < Tmid).unsqueeze(-1), alow, ahigh);  // (...,nsp,9)
   auto a0 =
       torch::where((kNasa9Tref < Tmid).unsqueeze(-1), alow, ahigh);  // (nsp,9)
   auto T0 = torch::full({1}, kNasa9Tref, o);
-  auto cp = nasa9_cp_R(a, Tb);
-  auto e = (nasa9_h_R(a, Tb) - nasa9_h_R(a0, T0)) - (Tb - kNasa9Tref);
-  auto s = nasa9_s_R(a, Tb) - nasa9_s_R(a0, T0);
+  auto cp = nasa9_cp_R(a, Tc);
+  auto e = (nasa9_h_R(a, Tc) + cp * (Tb - Tc) - nasa9_h_R(a0, T0)) -
+           (Tb - kNasa9Tref);
+  auto s = nasa9_s_R(a, Tc) + cp * (Tb / Tc).log() - nasa9_s_R(a0, T0);
   return {cp, e, s, mask};
 }
 

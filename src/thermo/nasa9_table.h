@@ -23,6 +23,10 @@ namespace kintera {
 constexpr double kN9TabLo = 200.;
 constexpr int kN9Cells = 5800;  // up to 6000 K
 constexpr int kN9Row = 19;
+//! the NASA-9 fit range: data/nasa9.dat keeps two 9-coefficient ranges
+//! (low, high) per species, and the high one ends at 6000 K; outside
+//! [kN9TabLo, kN9TabHi] cp is held at its value at the nearer end
+constexpr double kN9TabHi = kN9TabLo + kN9Cells;
 
 //! g = h/R - T and g' = cp/R - 1 from the NASA-9 polynomial of row `a`
 DISPATCH_MACRO inline void nasa9_poly(double const* row, double t, double* g,
@@ -42,7 +46,10 @@ DISPATCH_MACRO inline bool nasa9_eval(double const* n9, int nsp, int i,
   if (row[18] <= 0.) return false;
   double s = t - kN9TabLo;
   if (!(s >= 0. && s < kN9Cells)) {  // outside the table (or NaN)
-    nasa9_poly(row, t, g, dg);
+    // outside the fit range cp stays at its end value: h linear, g' constant
+    double tc = t < kN9TabLo ? kN9TabLo : (t > kN9TabHi ? kN9TabHi : t);
+    nasa9_poly(row, tc, g, dg);
+    *g += *dg * (t - tc);
     return true;
   }
   int k = static_cast<int>(s);
