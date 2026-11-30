@@ -1,0 +1,13 @@
+# H2 <=> 2 H in a He background: ordinary species, NASA-9 u, cv, s (use-nasa9-cp), no H2-specific code.
+# u0_R, s0_R make each species' u and s equal the absolute NASA-9 values (data/nasa9.dat):
+#   u0_R = h(300)/R - 300 - 300 cv_R,  s0_R = s(300)/R - (cv_R + 1) ln 300   (Tref 0, Pref 1e5)
+# Kp of H2 <=> 2 H as written (p_H2 / p_H^2): antoine fit to the NASA-9 Gibbs energies on 1500-6000 K,
+# max |d ln Kp| 9.6e-3 there (0.18 on 1000-1500 K, where H is negligible).
+reference-state: {Tref: 0., Pref: 1.e5, use-nasa9-cp: true}
+species:
+  - {name: He, phase: gas, composition: {He: 1}, cv_R: 1.5, u0_R: -745.3750000000, s0_R: 0.9287239740}
+  - {name: H2, phase: gas, composition: {H: 2}, cv_R: 2.5, u0_R: -1043.5824119627, s0_R: -4.2245566956}
+  - {name: H, phase: gas, composition: {H: 1}, cv_R: 1.5, u0_R: 25473.7080100000, s0_R: -0.4466828530}
+reactions:
+  - {equation: H2 <=> 2 H, type: nucleation,
+     rate-constant: {formula: antoine, A: -16.5081225212, B: -24645.6495176250, C: 39.2167379510}}
